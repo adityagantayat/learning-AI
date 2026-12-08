@@ -36,7 +36,7 @@ vocab = {word: i for i, word in enumerate(all_words)}
 & A class to handle tokenization and detokenization of text.
 & It uses a vocabulary to map tokens to integer IDs and vice versa.
 """
-class Tokenizer:
+class SimpleTokenizer:
     """
       & Initialize the Tokenizer with a vocabulary.
       ? param vocab: A dictionary mapping tokens to integer IDs.
@@ -66,3 +66,58 @@ class Tokenizer:
         text = re.sub(r'\s+([,.:;?_!"()\'])', r'\1', text)
         return text
         
+"""
+! Problems with simple Tokenization:
+  * It can lead to a very large vocabulary size for a large corpus.
+  * Cant deal with words out of vocabulary
+  * Cant capture semantic relationships between similar words
+"""
+
+"""
+^ Byte Pair Encoding (BPE):
+  * BPE works by iteratively merging the most frequent pairs of tokens in the training data.
+  * This allows it to learn common subword units (like "ing", "ed", "un") that can be combined to form new words.
+"""
+import tiktoken
+tokenizer = tiktoken.get_encoding("gpt2")
+with open("the-verdict.txt", "r", encoding="utf-8") as f:
+    raw_text = f.read()
+enc_text = tokenizer.encode(raw_text)
+print("Integers:", len(enc_text))
+dec_text = tokenizer.decode(enc_text)
+print("String:", dec_text[:99])
+
+enc_sample = enc_text[50:]
+context_size = 4
+x = enc_sample[:context_size]
+y = enc_sample[1:context_size + 1]
+
+import torch
+from torch.utils.data import Dataset, DataLoader
+class GPTDatasetV1(Dataset):
+    def __init__(self, txt: str, tokenizer: tiktoken.Encoding, max_length: int, stride: int):
+        self.input_ids = []
+        self.target_ids = []
+
+        token_ids = tokenizer.encode(txt, allowed_special={"<|endoftext|>"})
+
+        for i in range(0, len(token_ids) - max_length, stride):
+            input_chunk = token_ids[i:i+max_length]
+            target_chunk = token_ids[i+1:i+max_length+1]
+            self.input_ids.append(torch.tensor(input_chunk))
+            self.target_ids.append(torch.tensor(target_chunk))
+    def __len__(self):
+        return len(self.input_ids)
+    def __getitem__(self, index):
+        return self.input_ids[index], self.target_ids[index]
+
+def create_dataloader_v1(txt: str, batch_size=4, max_length= 256, stride=128, shuffle=True, drop_last=True, num_workers=0):
+    tokenizer = tiktoken.get_encoding("gpt2")
+    dataset = GPTDatasetV1(txt, tokenizer, max_length, stride)
+    dataloader = DataLoader(dataset, batch_size=batch_size, shuffle=shuffle, drop_last=drop_last, num_workers=num_workers)
+    return dataloader
+
+dataloader = create_dataloader_v1(raw_text, batch_size=8, max_length=4, stride=4)
+data_iter = iter(dataloader)
+first_batch = next(data_iter)
+print("First batch ", first_batch)
